@@ -5,6 +5,7 @@ import { uid } from '@shared/defaults';
 import { ToControl, ToStage, type StageEvent } from '@shared/ipc';
 import type {
   ChunkPlan,
+  ClipSource,
   CueItem,
   CueSheet,
   PrecacheProgress,
@@ -24,6 +25,10 @@ import { TTSCache } from '@tts/cache';
 import { createProviders } from '@tts/registry';
 import { TTSConfigError, TTSNetworkError, type TTSProvider, type TTSResult } from '@tts/types';
 import type { SecretStore } from './store';
+import type { VideoManager } from './video/manager';
+import { joinAudio } from './video/audio';
+import { motionFromPlans } from './video/motion';
+import { VideoNetworkError } from './video/types';
 
 interface Deps {
   settings: () => Settings;
@@ -32,6 +37,7 @@ interface Deps {
   toStage: (channel: string, payload?: unknown) => void;
   toControl: (channel: string, payload?: unknown) => void;
   findCue: (sheetId: string, cueId: string) => Promise<CueItem | null>;
+  video: VideoManager;
 }
 
 interface Utterance {
@@ -123,6 +129,29 @@ export class SpeechEngine {
     let cue: CueItem | null = null;
     if (req.sheetId && req.cueId) cue = await this.deps.findCue(req.sheetId, req.cueId);
     const rate = req.overrides?.rate ?? cue?.rate ?? s.tts.rate;
+
+    if (s.avatarBackend === 'video') {
+      // 큐시트: 미리 렌더링된 영상이 있으면 바로 재생 (네트워크 불필요)
+      const plainCue = cue && cue.text.trim() === text && !req.overrides?.emotion && !req.overrides?.gesture && req.overrides?.rate == null;
+      if (cue && plainCue) {
+        const clip = await this.deps.video.clipForCue(cue, this.voiceSig(rate));
+        if (clip) return this.playClip(text, cue.id, clip);
+      }
+      // 실시간 입력(또는 영상이 아직 없는 큐): 스트리밍 세션으로 읽는다
+      if (!this.deps.video.streamReady()) {
+        const vs = this.deps.video.getStatus();
+        this.toast(
+          'error',
+          cue
+            ? '이 큐의 영상이 아직 준비되지 않았고 실시간 세션도 연결되어 있지 않아 읽을 수 없습니다.'
+            : `실시간 입력 불가: AI 휴먼 세션이 연결되어 있지 않습니다${vs.message ? ` (${vs.message})` : ''}.`,
+        );
+        if (mode === 'interrupt') this.stop();
+        return null;
+      }
+      if (cue) this.toast('warn', '이 큐의 영상이 아직 준비되지 않아 실시간 세션으로 읽습니다.');
+    }
+
     const sentences = parseScript(text);
     const utt: Utterance = { id: uid('utt_'), text, cueId: req.cueId ?? null, total: sentences.length, abort: new AbortController() };
     this.order.push(utt);
@@ -157,6 +186,25 @@ export class SpeechEngine {
       }
     })();
     return { utteranceId: utt.id };
+  }
+
+  private playClip(text: string, cueId: string, clip: ClipSource): { utteranceId: string } {
+    const utt: Utterance = { id: uid('utt_'), text, cueId, total: 1, abort: new AbortController() };
+    this.order.push(utt);
+    if (this.order.length === 1) {
+      this.setState({ status: 'preparing', utteranceId: utt.id, text, chunkText: '', chunkIndex: 0, chunkTotal: 1, progress: 0, cueId });
+    } else this.setState({});
+    // 화면 표시용 문장은 태그를 뺀 텍스트
+    const display = parseScript(text).map((x) => x.text).filter(Boolean).join(' ');
+    this.deps.toStage(ToStage.clip, { utteranceId: utt.id, text: display || text, clip });
+    return { utteranceId: utt.id };
+  }
+
+  /** 음성 설정 서명 (영상 캐시 키에 사용: 목소리나 속도가 바뀌면 영상도 다시 만든다) */
+  voiceSig(rate: number): string {
+    const s = this.deps.settings();
+    const p = this.providers[s.tts.provider];
+    return `${p.id}|${p.voiceKey(s.tts)}|${rate}`;
   }
 
   private toChunk(
@@ -352,9 +400,60 @@ export class SpeechEngine {
         item.cacheStatus = 'error';
         item.cacheError = (err as Error).message;
         report({ sheetId: sheet.id, itemId: item.id, status: 'error', error: item.cacheError });
+        continue;
       }
+      if (s.avatarBackend === 'video' && this.deps.video.canRender()) await this.renderCueVideo(sheet.id, item, report);
     }
     return save(sheet);
+  }
+
+  /** 큐 대사 전체 음성(문장 사이 쉼 포함)으로 AI 휴먼 영상을 미리 만든다 */
+  private async renderCueVideo(sheetId: string, item: CueItem, report: (p: PrecacheProgress) => void): Promise<void> {
+    const s = this.deps.settings();
+    const rate = item.rate ?? s.tts.rate;
+    const sig = this.voiceSig(rate);
+    report({ sheetId, itemId: item.id, status: 'pending', kind: 'video', detail: '영상 준비 중' });
+    try {
+      if (!(await this.deps.video.clipForCue(item, sig))) {
+        const sentences = parseScript(item.text);
+        const plans = this.planner.planParsed(sentences, {
+          density: s.nlp.gestureDensity,
+          defaultEmotion: item.emotion,
+          firstGesture: item.gesture,
+          analysis: item.analysis && item.analysis.textHash === textHash(item.text) ? item.analysis.sentences : null,
+        });
+        const pieces: { audio: Buffer; mime: string; pauseBeforeMs: number }[] = [];
+        for (let i = 0; i < sentences.length; i++) {
+          if (!sentences[i].text) continue;
+          const a = await this.getAudio(sentences[i].text, rate);
+          const pause = pieces.length ? (plans[i - 1]?.pauseAfterMs ?? 0) + (plans[i]?.pauseBeforeMs ?? 0) : 0;
+          pieces.push({ audio: a.audio, mime: a.mime, pauseBeforeMs: pause });
+        }
+        const joined = joinAudio(pieces);
+        await this.deps.video.renderCue(
+          item,
+          sig,
+          { ...joined, durationMs: joined.durationMs || pieces.length * 2000, motion: motionFromPlans(plans) },
+          (detail) => report({ sheetId, itemId: item.id, status: 'pending', kind: 'video', detail }),
+        );
+      }
+      item.videoStatus = 'ready';
+      item.videoError = undefined;
+      report({ sheetId, itemId: item.id, status: 'ready', kind: 'video' });
+    } catch (err) {
+      item.videoStatus = 'error';
+      item.videoError = (err instanceof VideoNetworkError ? '네트워크 오류: ' : '') + (err as Error).message;
+      report({ sheetId, itemId: item.id, status: 'error', kind: 'video', error: item.videoError });
+    }
+  }
+
+  cueClip(item: CueItem): Promise<ClipSource | null> {
+    const s = this.deps.settings();
+    return this.deps.video.clipForCue(item, this.voiceSig(item.rate ?? s.tts.rate));
+  }
+
+  async isVideoCached(item: CueItem): Promise<boolean> {
+    return !!(await this.cueClip(item));
   }
 
   /** 현재 음성 설정 기준으로 이 항목이 모두 캐시돼 있는지 */

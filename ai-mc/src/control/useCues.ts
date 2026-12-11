@@ -26,14 +26,24 @@ export interface CueController {
   playNext: () => Promise<void>;
   precacheAll: () => Promise<void>;
   reload: () => Promise<void>;
+  /** AI 휴먼 영상 모드인지 (큐 배지·사전 렌더링 판단) */
+  videoMode: boolean;
+  /** 항목별 영상 렌더링 진행 메시지 */
+  videoDetail: Record<string, string>;
 }
 
 const needsAudio = (a: CueItem, b: CueItem) => a.text !== b.text || a.rate !== b.rate;
+/** 영상은 감정·제스처 지정도 결과에 들어가므로 바뀌면 다시 렌더링 */
+const needsVideo = (a: CueItem, b: CueItem) => needsAudio(a, b) || a.emotion !== b.emotion || a.gesture !== b.gesture;
 
 export function useCues(settings: Settings | null): CueController {
   const [sheets, setSheets] = useState<CueSheetSummary[]>([]);
   const [sheet, setSheet] = useState<CueSheet | null>(null);
   const [nextIndex, setNextIndex] = useState(0);
+  const [videoDetail, setVideoDetail] = useState<Record<string, string>>({});
+  const videoMode = settings?.avatarBackend === 'video';
+  const videoModeRef = useRef(videoMode);
+  videoModeRef.current = videoMode;
   const sheetRef = useRef<CueSheet | null>(null);
   sheetRef.current = sheet;
 
@@ -49,7 +59,9 @@ export function useCues(settings: Settings | null): CueController {
   }, [refreshList]);
 
   const precacheMissing = useCallback(async (s: CueSheet) => {
-    const ids = s.items.filter((it) => it.text.trim() && it.cacheStatus !== 'ready').map((it) => it.id);
+    const ids = s.items
+      .filter((it) => it.text.trim() && (it.cacheStatus !== 'ready' || (videoModeRef.current && it.videoStatus !== 'ready' && it.videoStatus !== 'error')))
+      .map((it) => it.id);
     if (ids.length) await api.precache(s.id, ids);
   }, []);
 
@@ -86,14 +98,37 @@ export function useCues(settings: Settings | null): CueController {
     return () => clearTimeout(t);
   }, [ttsKey, selectSheet]);
 
+  // 아바타 백엔드나 영상 렌더 설정이 바뀌면 영상 캐시 상태를 다시 확인 + 렌더링
+  const videoKey = settings
+    ? JSON.stringify([settings.avatarBackend, settings.video.provider, settings.video.renderAvatarId, settings.video.renderEngine, settings.video.renderFormat, settings.video.renderBackground, settings.video.aspect])
+    : '';
+  const lastVideoKey = useRef(videoKey);
+  useEffect(() => {
+    if (!videoKey || lastVideoKey.current === videoKey) return;
+    lastVideoKey.current = videoKey;
+    const id = sheetRef.current?.id;
+    if (!id) return;
+    const t = setTimeout(() => void selectSheet(id).then(() => undefined), 1200);
+    return () => clearTimeout(t);
+  }, [videoKey, selectSheet]);
+
+  // 영상 모드: 다음 큐 영상을 사회자 화면에 미리 열어 두어 클릭/Space 즉시 재생
+  const nextItem = sheet?.items[nextIndex];
+  const preloadKey = videoMode && sheet && nextItem?.videoStatus === 'ready' ? `${sheet.id}|${nextItem.id}|${nextItem.text}` : '';
+  useEffect(() => {
+    if (!preloadKey) return;
+    const [sheetId, cueId] = preloadKey.split('|');
+    void api.videoPreloadCue(sheetId, cueId);
+  }, [preloadKey]);
+
   // 사전 캐싱 진행 상황
   useEffect(
     () =>
       events.onCacheProgress((p) => {
+        const patch: Partial<CueItem> = p.kind === 'video' ? { videoStatus: p.status, videoError: p.error } : { cacheStatus: p.status, cacheError: p.error };
+        if (p.kind === 'video') setVideoDetail((d) => ({ ...d, [p.itemId]: p.status === 'pending' ? (p.detail ?? '') : '' }));
         setSheet((cur) =>
-          cur && cur.id === p.sheetId
-            ? { ...cur, items: cur.items.map((it) => (it.id === p.itemId ? { ...it, cacheStatus: p.status, cacheError: p.error } : it)) }
-            : cur,
+          cur && cur.id === p.sheetId ? { ...cur, items: cur.items.map((it) => (it.id === p.itemId ? { ...it, ...patch } : it)) } : cur,
         );
       }),
     [],
@@ -150,10 +185,13 @@ export function useCues(settings: Settings | null): CueController {
     if (!s) return;
     const prev = s.items.find((it) => it.id === item.id);
     const changedAudio = !prev || needsAudio(prev, item) || prev.cacheStatus === 'error';
-    const next: CueItem = changedAudio ? { ...item, analysis: prev && prev.text === item.text ? item.analysis : null, cacheStatus: 'none', cacheError: undefined } : item;
+    const changedVideo = !prev || needsVideo(prev, item) || prev.videoStatus === 'error';
+    let next: CueItem = changedAudio ? { ...item, analysis: prev && prev.text === item.text ? item.analysis : null, cacheStatus: 'none', cacheError: undefined } : item;
+    if (changedVideo) next = { ...next, videoStatus: 'none', videoError: undefined };
     if (!next.title.trim()) next.title = next.text.replace(/\[[^\]]*\]/g, '').trim().slice(0, 18) || '제목 없음';
     const saved = await persist({ ...s, items: s.items.map((it) => (it.id === item.id ? next : it)) });
-    if (changedAudio && next.text.trim()) await api.precache(saved.id, [next.id]);
+    // 저장 시 음성 합성 + (영상 모드) AI 휴먼 영상 사전 렌더링
+    if ((changedAudio || (videoModeRef.current && changedVideo)) && next.text.trim()) await api.precache(saved.id, [next.id]);
   }, [persist]);
 
   const duplicateItem = useCallback(async (id: string) => {
@@ -235,9 +273,11 @@ export function useCues(settings: Settings | null): CueController {
     playNext,
     precacheAll,
     reload,
+    videoMode,
+    videoDetail,
   };
 }
 
 function pickCache(it: CueItem | undefined): Partial<CueItem> {
-  return it ? { cacheStatus: it.cacheStatus, cacheError: it.cacheError } : {};
+  return it ? { cacheStatus: it.cacheStatus, cacheError: it.cacheError, videoStatus: it.videoStatus, videoError: it.videoError } : {};
 }

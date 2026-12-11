@@ -23,6 +23,12 @@ fs.writeFileSync(
   }),
 );
 
+// 테스트용 파일을 사용자 데이터 폴더에 복사: SMOKE_FILES='{"assets/ci/ajou_ci.png":"/path/to/test.png"}'
+for (const [rel, src] of Object.entries(process.env.SMOKE_FILES ? JSON.parse(process.env.SMOKE_FILES) : {})) {
+  fs.mkdirSync(path.dirname(path.join(userData, rel)), { recursive: true });
+  fs.copyFileSync(src, path.join(userData, rel));
+}
+
 const app = await electron.launch({
   executablePath: createRequire(import.meta.url)('electron'),
   args: [projectDir, '--no-sandbox'],
@@ -59,9 +65,23 @@ for (const step of steps) {
   if (kind === 'ceval') console.log(arg, '=>', JSON.stringify(await control.evaluate(arg)));
   if (kind === 'wait') await new Promise((r) => setTimeout(r, Number(arg)));
   if (kind === 'eval') console.log(arg, '=>', JSON.stringify(await stage.evaluate(arg)));
+  // sample|ms : 영상 백엔드의 레이어 투명도(크로스페이드)를 50ms 간격으로 기록
+  if (kind === 'sample') {
+    const rows = await stage.evaluate(async (ms) => {
+      const out = [];
+      const t0 = performance.now();
+      while (performance.now() - t0 < ms) {
+        const d = window.__mcBackend.debug();
+        out.push(`${Math.round(performance.now() - t0)}ms target=${d.target} idle=${d.alphas.idle.toFixed(2)} stream=${d.alphas.stream.toFixed(2)} clip=${d.alphas.clip.toFixed(2)}`);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return out;
+    }, Number(arg));
+    console.log(rows.join('\n'));
+  }
   if (wait) await new Promise((r) => setTimeout(r, Number(wait)));
 }
-const info = await stage.evaluate(() => window.__mcStage.info);
+const info = await stage.evaluate(() => window.__mcStage.info ?? null);
 console.log('characterInfo', JSON.stringify(info));
 await control.screenshot({ path: path.join(outDir, 'control.png') });
 await app.close();

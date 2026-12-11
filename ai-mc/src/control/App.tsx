@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Settings, SpeechState, Toast, TTSStatus } from '@shared/types';
+import type { Settings, SpeechState, Toast, TTSStatus, VideoStatus } from '@shared/types';
 import { api, events, isTyping, latency } from './api';
 import { useCues } from './useCues';
 import { LivePanel } from './LivePanel';
@@ -21,6 +21,7 @@ export function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [view, setView] = useState<'run' | 'settings'>('run');
   const [startMs, setStartMs] = useState<number | null>(null);
+  const [video, setVideo] = useState<VideoStatus | null>(null);
   const cues = useCues(settings);
 
   const pushToast = useCallback((t: Toast) => {
@@ -33,6 +34,7 @@ export function App() {
     void api.getSettings().then(setSettings);
     void api.speechState().then((s) => s && setSpeech(s));
     void api.ttsStatus().then((s) => s && setTts(s));
+    void api.videoStatus().then((v) => v && setVideo(v));
     const offs = [
       events.onSettings(setSettings),
       events.onState((st) => {
@@ -44,6 +46,7 @@ export function App() {
         setSpeech(st);
       }),
       events.onTTSStatus(setTts),
+      events.onVideoStatus(setVideo),
       events.onPreview(setPreview),
       events.onToast(pushToast),
     ];
@@ -115,7 +118,7 @@ export function App() {
         <main className="run-layout">
           <div className="col-left">
             <LivePanel settings={settings} speech={speech} onSettings={updateSettings} />
-            <StatusPanel speech={speech} tts={tts} preview={preview} startMs={startMs} />
+            <StatusPanel speech={speech} tts={tts} preview={preview} startMs={startMs} video={video} />
           </div>
           <div className="col-right">
             <CuePanel cues={cues} speech={speech} />
@@ -125,7 +128,7 @@ export function App() {
         <main className="settings-layout">
           <SettingsPanel settings={settings} onSettings={updateSettings} />
           <aside className="settings-side">
-            <StatusPanel speech={speech} tts={tts} preview={preview} startMs={startMs} />
+            <StatusPanel speech={speech} tts={tts} preview={preview} startMs={startMs} video={video} />
           </aside>
         </main>
       )}

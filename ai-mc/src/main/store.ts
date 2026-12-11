@@ -6,7 +6,20 @@ import path from 'node:path';
 import { DEFAULT_SETTINGS, mergeSettings } from '@shared/defaults';
 import type { SecretName, SecretStatus, Settings } from '@shared/types';
 
-const SECRET_NAMES: SecretName[] = ['azureKey', 'elevenKey', 'googleKey', 'clovaId', 'clovaSecret', 'anthropicKey'];
+const SECRET_NAMES: SecretName[] = [
+  'azureKey',
+  'elevenKey',
+  'googleKey',
+  'clovaId',
+  'clovaSecret',
+  'anthropicKey',
+  'liveAvatarKey',
+  'heygenKey',
+  'deepbrainAppId',
+  'deepbrainUserKey',
+  'tavusKey',
+  'didKey',
+];
 
 async function atomicWrite(file: string, data: string): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -104,4 +117,10 @@ const ENV_NAMES: Record<SecretName, string> = {
   clovaId: 'CLOVA_CLIENT_ID',
   clovaSecret: 'CLOVA_CLIENT_SECRET',
   anthropicKey: 'ANTHROPIC_API_KEY',
+  liveAvatarKey: 'LIVEAVATAR_API_KEY',
+  heygenKey: 'HEYGEN_API_KEY',
+  deepbrainAppId: 'DEEPBRAIN_APP_ID',
+  deepbrainUserKey: 'DEEPBRAIN_USER_KEY',
+  tavusKey: 'TAVUS_API_KEY',
+  didKey: 'DID_API_KEY',
 };

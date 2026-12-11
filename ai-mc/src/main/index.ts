@@ -3,12 +3,13 @@
 import { app, BrowserWindow, ipcMain, screen } from 'electron';
 import path from 'node:path';
 import { FromStage, Invoke, ToControl, ToStage, type StageEvent } from '@shared/ipc';
-import type { CharacterInfo, CueSheet, SecretName, Settings, SpeakRequest, TTSProviderId } from '@shared/types';
+import type { CharacterInfo, CueSheet, SecretName, Settings, SpeakRequest, TTSProviderId, VideoStatus } from '@shared/types';
 import { SettingsStore, SecretStore } from './store';
-import { ensureUserAssetsDir, handleAssetProtocol, openAssetsFolder, registerAssetScheme, bundledAssetsDir } from './assets';
+import { ensureUserAssetsDir, handleAssetProtocol, openAssetsFolder, registerAssetScheme, bundledAssetsDir, setVideoCacheDir } from './assets';
 import { applyClickThrough, createControlWindow, createStageWindow, listDisplays, repositionWindows } from './windows';
 import { SpeechEngine } from './speechEngine';
 import { CueStore } from './cues';
+import { VideoManager } from './video/manager';
 
 // 투명 창에서 오디오 자동 재생 허용 + 백그라운드에서도 60fps 유지
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -28,6 +29,7 @@ let settings: SettingsStore;
 let secrets: SecretStore;
 let engine: SpeechEngine;
 let cues: CueStore;
+let video: VideoManager;
 let characterInfo: CharacterInfo | null = null;
 
 const preload = path.join(__dirname, '../preload/index.js');
@@ -55,6 +57,25 @@ function applySettings(prev: Settings, next: Settings): void {
   broadcastSettings(next);
   const ttsChanged = JSON.stringify(prev.tts) !== JSON.stringify(next.tts);
   if (ttsChanged) void engine.checkConnection();
+
+  // 아바타 백엔드 전환: 재생을 멈추고 사회자 창을 새 백엔드로 다시 띄운다
+  if (prev.avatarBackend !== next.avatarBackend) {
+    engine.stop();
+    void video.stopAll();
+    video.setStatus({ stream: 'off', message: '', sessionStartedAt: null });
+    stageWin?.webContents.reload();
+    return;
+  }
+  const v0 = prev.video;
+  const v1 = next.video;
+  const sessionChanged =
+    v0.provider !== v1.provider || v0.liveAvatarId !== v1.liveAvatarId || v0.liveQuality !== v1.liveQuality || v0.liveSandbox !== v1.liveSandbox || v0.mockOffline !== v1.mockOffline;
+  if (next.avatarBackend === 'video' && sessionChanged) {
+    video.disconnect();
+    if (v1.autoConnect || v1.provider === 'mock') setTimeout(() => video.connect(), 300);
+  }
+  const renderChanged = v0.provider !== v1.provider || v0.renderAvatarId !== v1.renderAvatarId || v0.renderEngine !== v1.renderEngine || v0.renderFormat !== v1.renderFormat || v0.aspect !== v1.aspect || v0.renderBackground !== v1.renderBackground;
+  if (next.avatarBackend === 'video' && renderChanged) void video.idleClip().then((c) => toStage(ToStage.idleClip, c));
 }
 
 function registerIpc(): void {
@@ -86,8 +107,14 @@ function registerIpc(): void {
     if (sheet) {
       settings.update({ lastCueSheetId: id });
       // 음성 설정이 바뀌었을 수 있으므로 캐시 상태를 실제 파일 기준으로 다시 확인
+      const videoMode = settings.get().avatarBackend === 'video';
       for (const it of sheet.items) {
         if (it.cacheStatus === 'ready' && !(await engine.isCached(it))) it.cacheStatus = 'none';
+        if (videoMode) {
+          const ok = await engine.isVideoCached(it);
+          if (ok) it.videoStatus = 'ready';
+          else if (it.videoStatus === 'ready') it.videoStatus = 'none';
+        }
       }
     }
     return sheet;
@@ -108,6 +135,8 @@ function registerIpc(): void {
           it.cacheStatus = done.cacheStatus;
           it.cacheError = done.cacheError;
           it.analysis = done.analysis;
+          it.videoStatus = done.videoStatus;
+          it.videoError = done.videoError;
         }
       }
       return cues.save(latest);
@@ -133,10 +162,41 @@ function registerIpc(): void {
   ipcMain.handle(Invoke.characterInfo, () => characterInfo);
   ipcMain.handle(Invoke.reloadCharacter, () => toStage(ToStage.reloadCharacter));
 
+  // ----- AI 휴먼 영상
+  ipcMain.handle(Invoke.videoProviders, () => video.providersInfo());
+  ipcMain.handle(Invoke.videoStatus, () => video.getStatus());
+  ipcMain.handle(Invoke.videoConnect, () => video.connect());
+  ipcMain.handle(Invoke.videoDisconnect, () => video.disconnect());
+  ipcMain.handle(Invoke.videoStartSession, () => video.startSession());
+  ipcMain.handle(Invoke.videoStopSession, (_e, id: string) => video.stopSession(id));
+  ipcMain.handle(Invoke.videoIdleClip, () => video.idleClip());
+  ipcMain.handle(Invoke.videoRenderIdle, async () => {
+    try {
+      return await video.renderIdle(true);
+    } catch (err) {
+      video.setStatus({ message: `대기 영상 생성 실패: ${(err as Error).message}` });
+      toControl(ToControl.toast, { level: 'error', message: `대기 영상 생성 실패: ${(err as Error).message}` });
+      return null;
+    }
+  });
+  ipcMain.handle(Invoke.videoClearCache, () => video.clearCache());
+  ipcMain.handle(Invoke.videoPreloadCue, async (_e, sheetId: string, cueId: string) => {
+    if (settings.get().avatarBackend !== 'video') return false;
+    const item = (await cues.load(sheetId))?.items.find((i) => i.id === cueId);
+    const clip = item ? await engine.cueClip(item) : null;
+    if (clip) toStage(ToStage.preloadClip, clip);
+    return !!clip;
+  });
+
   // ----- Stage → Main
   ipcMain.on(FromStage.event, (_e, ev: StageEvent) => engine.onStageEvent(ev));
   ipcMain.on(FromStage.preview, (_e, dataUrl: string) => toControl(ToControl.preview, dataUrl));
-  ipcMain.on(FromStage.ready, () => toStage(ToStage.settings, settings.get()));
+  ipcMain.on(FromStage.ready, () => {
+    toStage(ToStage.settings, settings.get());
+    const s = settings.get();
+    if (s.avatarBackend === 'video' && (s.video.autoConnect || s.video.provider === 'mock')) video.connect();
+  });
+  ipcMain.on(FromStage.videoStatus, (_e, patch: Partial<VideoStatus>) => video.setStatus(patch));
   ipcMain.on(FromStage.characterInfo, (_e, info: CharacterInfo) => {
     characterInfo = info;
     toControl(ToControl.characterInfo, info);
@@ -168,7 +228,11 @@ app.whenReady().then(async () => {
   handleAssetProtocol();
   await ensureUserAssetsDir();
   await cues.init(app.isPackaged ? path.join(process.resourcesPath, 'cue-sheets') : path.join(app.getAppPath(), 'cue-sheets'));
+  const videoCacheDir = path.join(app.getPath('userData'), 'video-cache');
+  setVideoCacheDir(videoCacheDir);
+  video = new VideoManager({ settings: () => settings.get(), secrets, cacheDir: videoCacheDir, toStage, toControl });
   engine = new SpeechEngine({
+    video,
     settings: () => settings.get(),
     secrets,
     cacheDir: path.join(app.getPath('userData'), 'tts-cache'),
@@ -199,8 +263,14 @@ app.on('second-instance', () => {
   }
 });
 
-app.on('before-quit', () => {
+let quitting = false;
+app.on('before-quit', (e) => {
   void settings?.flush();
+  if (quitting || !video) return;
+  // 과금되는 스트리밍 세션은 종료 전에 반드시 닫는다 (최대 3초 대기)
+  e.preventDefault();
+  quitting = true;
+  void Promise.race([video.stopAll(), new Promise((r) => setTimeout(r, 3000))]).finally(() => app.quit());
 });
 
 app.on('window-all-closed', () => app.quit());

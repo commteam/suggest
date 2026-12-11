@@ -1,6 +1,25 @@
 import type { Settings } from './types';
 
 export const DEFAULT_SETTINGS: Settings = {
+  avatarBackend: 'video',
+  video: {
+    provider: 'mock',
+    liveAvatarId: '',
+    liveQuality: 'high',
+    liveSandbox: false,
+    autoConnect: false,
+    renderAvatarId: '',
+    renderEngine: 'avatar_iv',
+    renderFormat: 'webm',
+    renderBackground: '#00b140',
+    aspect: '9:16',
+    idleSource: 'loop',
+    crossfadeMs: 250,
+    fit: { x: 0, y: 0, scale: 1 },
+    chroma: { mode: 'auto', color: '#00b140', similarity: 0.18, smoothness: 0.08, spill: 0.12 },
+    mockOffline: false,
+  },
+  badgeOverlay: { enabled: false, x: 0.56, y: 0.36, size: 0.045, opacity: 1 },
   stageDisplayId: null,
   controlDisplayId: null,
   singleMonitorTest: false,
@@ -32,20 +51,22 @@ export const DEFAULT_SETTINGS: Settings = {
   lastCueSheetId: null,
 };
 
-/** 얕은 병합 + 1단계 중첩 객체 병합 (설정 파일 버전 호환용) */
-export function mergeSettings(base: Settings, patch: Partial<Settings> | undefined | null): Settings {
-  if (!patch) return structuredClone(base);
-  const out: Record<string, unknown> = structuredClone(base) as unknown as Record<string, unknown>;
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+function deepMerge(base: unknown, patch: unknown): unknown {
+  if (!isObj(base) || !isObj(patch)) return structuredClone(patch);
+  const out: Record<string, unknown> = { ...base };
   for (const [k, v] of Object.entries(patch)) {
     if (v === undefined) continue;
-    const cur = out[k];
-    if (cur && typeof cur === 'object' && !Array.isArray(cur) && v && typeof v === 'object' && !Array.isArray(v)) {
-      out[k] = { ...(cur as object), ...(v as object) };
-    } else {
-      out[k] = v;
-    }
+    out[k] = isObj(out[k]) && isObj(v) ? deepMerge(out[k], v) : structuredClone(v);
   }
-  return out as unknown as Settings;
+  return out;
+}
+
+/** 중첩 객체까지 병합 (설정 파일 버전 호환 + 부분 갱신용) */
+export function mergeSettings(base: Settings, patch: Partial<Settings> | undefined | null): Settings {
+  if (!patch) return structuredClone(base);
+  return deepMerge(structuredClone(base), patch) as Settings;
 }
 
 export function uid(prefix = ''): string {

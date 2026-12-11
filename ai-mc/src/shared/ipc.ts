@@ -29,6 +29,20 @@ export const Invoke = {
   stageState: 'stage:getState',
   characterInfo: 'stage:characterInfo',
   reloadCharacter: 'stage:reloadCharacter',
+  // AI 휴먼 영상
+  videoProviders: 'video:providers',
+  videoStatus: 'video:status',
+  /** Control → 세션 연결/끊기 요청 */
+  videoConnect: 'video:connect',
+  videoDisconnect: 'video:disconnect',
+  /** Stage → 세션 토큰 발급 (API 키는 Main 에서만 사용) */
+  videoStartSession: 'video:startSession',
+  videoStopSession: 'video:stopSession',
+  videoRenderIdle: 'video:renderIdle',
+  videoClearCache: 'video:clearCache',
+  videoIdleClip: 'video:idleClip',
+  /** 다음 큐 영상을 Stage 에 미리 열어 두기 */
+  videoPreloadCue: 'video:preloadCue',
 } as const;
 
 /** Main → Control */
@@ -40,6 +54,7 @@ export const ToControl = {
   ttsStatus: 'tts:statusUpdate',
   settings: 'settings:changed',
   characterInfo: 'stage:characterInfoUpdate',
+  videoStatus: 'video:statusUpdate',
 } as const;
 
 /** Main → Stage */
@@ -53,6 +68,13 @@ export const ToStage = {
   emotion: 'stage:emotion',
   gesture: 'stage:gesture',
   reloadCharacter: 'stage:reload',
+  /** 미리 렌더링된 큐 영상 재생 */
+  clip: 'stage:clip',
+  /** 스트리밍 세션 연결/끊기 */
+  videoSession: 'stage:videoSession',
+  /** 대기 루프 영상이 바뀜 */
+  idleClip: 'stage:idleClip',
+  preloadClip: 'stage:preloadClip',
 } as const;
 
 /** Stage → Main (send) */
@@ -61,6 +83,7 @@ export const FromStage = {
   preview: 'stage:previewFrame',
   ready: 'stage:ready',
   characterInfo: 'stage:characterInfo',
+  videoStatus: 'stage:videoStatus',
 } as const;
 
 export type StageEvent =

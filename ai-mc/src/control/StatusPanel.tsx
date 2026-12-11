@@ -1,4 +1,5 @@
-import { TTS_PROVIDER_LABELS, type SpeechState, type TTSStatus } from '@shared/types';
+import { useEffect, useState } from 'react';
+import { TTS_PROVIDER_LABELS, VIDEO_PROVIDER_LABELS, type SpeechState, type StreamConnection, type TTSStatus, type VideoStatus } from '@shared/types';
 import { api } from './api';
 
 const STATUS_LABEL: Record<SpeechState['status'], string> = {
@@ -16,7 +17,53 @@ const CONN_LABEL: Record<TTSStatus['connection'], string> = {
   error: '오류',
 };
 
-export function StatusPanel({ speech, tts, preview, startMs }: { speech: SpeechState; tts: TTSStatus | null; preview: string | null; startMs: number | null }) {
+const STREAM_LABEL: Record<StreamConnection, string> = {
+  off: '연결 안 됨',
+  connecting: '연결 중',
+  connected: '실시간 연결됨',
+  error: '오류',
+  offline: '오프라인',
+  unsupported: '실시간 미지원',
+};
+const STREAM_DOT: Record<StreamConnection, string> = {
+  off: 'unknown',
+  connecting: 'unknown',
+  connected: 'ok',
+  error: 'error',
+  offline: 'offline',
+  unsupported: 'not-configured',
+};
+
+function VideoLine({ v }: { v: VideoStatus }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!v.sessionStartedAt) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [v.sessionStartedAt]);
+  const mins = v.sessionStartedAt ? Math.floor((now - v.sessionStartedAt) / 60000) : 0;
+  const busy = v.stream === 'connecting';
+  return (
+    <>
+      <div className="tts-line video-line">
+        <span className={`dot conn-${STREAM_DOT[v.stream]}`} />
+        <span>
+          AI 휴먼 · {VIDEO_PROVIDER_LABELS[v.provider].split(' (')[0]} · {STREAM_LABEL[v.stream]}
+          {v.sessionStartedAt ? ` · ${mins}분째` : ''}
+          {!v.idleReady && ' · 대기 영상 없음'}
+        </span>
+        {v.stream === 'connected' ? (
+          <button className="small-btn" onClick={() => void api.videoDisconnect()} title="실시간 세션을 끊습니다 (과금 중지)">끊기</button>
+        ) : (
+          <button className="small-btn" disabled={busy} onClick={() => void api.videoConnect()} title="실시간 입력용 스트리밍 세션을 엽니다">연결</button>
+        )}
+      </div>
+      {v.message && v.stream !== 'connected' && <div className={`hint small ${v.stream === 'error' || v.stream === 'offline' ? 'error-text' : ''}`}>{v.message}</div>}
+    </>
+  );
+}
+
+export function StatusPanel({ speech, tts, preview, startMs, video }: { speech: SpeechState; tts: TTSStatus | null; preview: string | null; startMs: number | null; video: VideoStatus | null }) {
   const total = Math.max(1, speech.chunkTotal);
   const overall = speech.status === 'idle' ? 0 : Math.min(1, (speech.chunkIndex + speech.progress) / total);
   return (
@@ -50,6 +97,7 @@ export function StatusPanel({ speech, tts, preview, startMs }: { speech: SpeechS
             <button className="small-btn" onClick={() => void api.ttsCheck()}>연결 확인</button>
           </div>
           {tts?.message && <div className="hint small">{tts.message}</div>}
+          {video?.backend === 'video' && <VideoLine v={video} />}
         </div>
       </div>
     </section>

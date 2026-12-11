@@ -148,7 +148,82 @@ export interface BadgeAdjust {
   size: number;
 }
 
+// ---------- 아바타 백엔드 ----------
+
+/** 'video' = AI 휴먼 영상(기본), '3d' = 기존 Three.js 마네킹 */
+export type AvatarBackendId = 'video' | '3d';
+
+export const AVATAR_BACKEND_LABELS: Record<AvatarBackendId, string> = {
+  video: 'AI 휴먼 영상 (실사)',
+  '3d': '3D 캐릭터 (Three.js)',
+};
+
+export type VideoProviderId = 'mock' | 'heygen' | 'deepbrain' | 'tavus' | 'did';
+
+export const VIDEO_PROVIDER_LABELS: Record<VideoProviderId, string> = {
+  mock: '테스트용 목업 (로컬 샘플 영상)',
+  heygen: 'HeyGen LiveAvatar + 영상 생성 API',
+  deepbrain: 'DeepBrain AI (준비 중)',
+  tavus: 'Tavus (준비 중)',
+  did: 'D-ID (준비 중)',
+};
+
+export interface ChromaKeySettings {
+  /** 'auto' = 투명 WebM 이면 끄고 그린스크린 영상이면 켠다 */
+  mode: 'auto' | 'on' | 'off';
+  /** 키 색상 (#rrggbb) */
+  color: string;
+  /** 허용 범위 0~1 (클수록 더 많은 색을 지움) */
+  similarity: number;
+  /** 가장자리 부드러움 0~1 */
+  smoothness: number;
+  /** 색 번짐 제거 강도 0~1 */
+  spill: number;
+}
+
+export interface VideoAvatarSettings {
+  provider: VideoProviderId;
+  /** 실시간(스트리밍) 세션: LiveAvatar 아바타 ID */
+  liveAvatarId: string;
+  liveQuality: 'very_high' | 'high' | 'medium' | 'low';
+  /** 무료 샌드박스 세션 (짧은 시간 제한, 테스트용) */
+  liveSandbox: boolean;
+  /** 앱 시작/백엔드 전환 시 스트리밍 세션 자동 연결 (연결 중에는 크레딧 차감) */
+  autoConnect: boolean;
+  /** 큐시트 사전 렌더링: HeyGen 영상 API 아바타 ID (LiveAvatar 와 별도 목록) */
+  renderAvatarId: string;
+  renderEngine: 'avatar_iv' | 'avatar_6' | 'avatar_v';
+  /** webm = 투명 배경(아바타가 지원할 때), mp4 = 그린스크린 */
+  renderFormat: 'webm' | 'mp4';
+  /** mp4 렌더 시 배경색 */
+  renderBackground: string;
+  aspect: '9:16' | '16:9';
+  /** 대기 화면: 스트리밍 세션의 대기 동작 / 미리 받은 대기 루프 영상 */
+  idleSource: 'stream' | 'loop';
+  /** 발화 ↔ 대기 크로스페이드 (ms) */
+  crossfadeMs: number;
+  /** 화면 안 위치 (x, y: -1~1), 배율 (1 = 화면 높이에 맞춤) */
+  fit: { x: number; y: number; scale: number };
+  chroma: ChromaKeySettings;
+  /** 목업 공급자 전용: 네트워크 장애 흉내 */
+  mockOffline: boolean;
+}
+
+/** AI 휴먼 영상 위에 얹는 2D CI 배지 (기본 끔) */
+export interface BadgeOverlaySettings {
+  enabled: boolean;
+  /** 화면 기준 중심 위치 0~1 */
+  x: number;
+  y: number;
+  /** 배지 가로 크기 (화면 높이 대비 비율) */
+  size: number;
+  opacity: number;
+}
+
 export interface Settings {
+  avatarBackend: AvatarBackendId;
+  video: VideoAvatarSettings;
+  badgeOverlay: BadgeOverlaySettings;
   stageDisplayId: number | null;
   controlDisplayId: number | null;
   singleMonitorTest: boolean;
@@ -182,7 +257,13 @@ export type SecretName =
   | 'googleKey'
   | 'clovaId'
   | 'clovaSecret'
-  | 'anthropicKey';
+  | 'anthropicKey'
+  | 'heygenKey'
+  | 'liveAvatarKey'
+  | 'deepbrainAppId'
+  | 'deepbrainUserKey'
+  | 'tavusKey'
+  | 'didKey';
 
 export const SECRET_LABELS: Record<SecretName, string> = {
   azureKey: 'Azure Speech 키',
@@ -191,6 +272,12 @@ export const SECRET_LABELS: Record<SecretName, string> = {
   clovaId: 'CLOVA Client ID',
   clovaSecret: 'CLOVA Client Secret',
   anthropicKey: 'Claude(Anthropic) API 키',
+  liveAvatarKey: 'HeyGen LiveAvatar API 키 (실시간)',
+  heygenKey: 'HeyGen API 키 (영상 생성)',
+  deepbrainAppId: 'DeepBrain AI App ID',
+  deepbrainUserKey: 'DeepBrain AI User Key',
+  tavusKey: 'Tavus API 키',
+  didKey: 'D-ID API 키',
 };
 
 export type SecretStatus = Record<SecretName, boolean>;
@@ -218,6 +305,9 @@ export interface CueItem {
   analysis?: { textHash: string; sentences: SentenceAnalysis[] } | null;
   cacheStatus?: CacheStatus;
   cacheError?: string;
+  /** AI 휴먼 영상 사전 렌더링 상태 */
+  videoStatus?: CacheStatus;
+  videoError?: string;
 }
 
 export interface CueSheet {
@@ -297,6 +387,61 @@ export interface PrecacheProgress {
   itemId: string;
   status: CacheStatus;
   error?: string;
+  /** 'audio' = 음성 캐시, 'video' = AI 휴먼 영상 렌더 */
+  kind?: 'audio' | 'video';
+  /** 렌더 진행 메시지 (예: "HeyGen 렌더링 중 1분 20초") */
+  detail?: string;
+}
+
+// ---------- AI 휴먼 영상 (Main ↔ Stage) ----------
+
+/** Stage 가 재생할 영상 하나 */
+export interface ClipSource {
+  /** mcasset:// URL */
+  video: string;
+  /** 영상과 별도로 재생할 음성 (목업: 샘플 루프 + TTS 음성) */
+  audio?: string;
+  /** 음성이 끝날 때까지 영상을 반복 */
+  loop: boolean;
+  /** 투명 배경 영상(WebM alpha)이면 true → 크로마키 자동 꺼짐 */
+  alpha: boolean;
+  durationMs: number;
+}
+
+export interface ClipRequest {
+  utteranceId: string;
+  text: string;
+  clip: ClipSource;
+}
+
+/** 스트리밍 세션 접속 정보 (API 키는 Main 에만 있고 Stage 에는 세션 토큰만 전달) */
+export type StreamSessionInfo =
+  | { kind: 'mock'; sessionId: string; idle: ClipSource; talk: ClipSource }
+  | { kind: 'liveavatar'; sessionId: string; livekitUrl: string; livekitToken: string; wsUrl: string; maxDurationSec: number | null };
+
+export type StreamConnection = 'off' | 'connecting' | 'connected' | 'error' | 'offline' | 'unsupported';
+
+export interface VideoStatus {
+  backend: AvatarBackendId;
+  provider: VideoProviderId;
+  stream: StreamConnection;
+  message: string;
+  /** 대기 루프 영상 준비 여부 */
+  idleReady: boolean;
+  sessionStartedAt: number | null;
+}
+
+export interface VideoProviderInfo {
+  id: VideoProviderId;
+  label: string;
+  configured: boolean;
+  reason?: string;
+  streaming: boolean;
+  render: boolean;
+  gestures: boolean;
+  emotions: boolean;
+  transparentWebm: boolean;
+  notes: string[];
 }
 
 export interface VoiceOption {

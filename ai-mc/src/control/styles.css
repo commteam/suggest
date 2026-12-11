@@ -704,3 +704,18 @@ code {
   border-color: var(--err);
   background: #3a1f25;
 }
+
+/* ---------- AI 휴먼 영상 */
+input.mono {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}
+.tag.cache.video {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.video-line {
+  margin-top: 4px;
+}

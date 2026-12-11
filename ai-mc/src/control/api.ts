@@ -16,6 +16,9 @@ import type {
   Toast,
   TTSProviderId,
   TTSStatus,
+  ClipSource,
+  VideoProviderInfo,
+  VideoStatus,
   VoiceOption,
 } from '@shared/types';
 
@@ -58,6 +61,14 @@ export const api = {
   appInfo: () => mc().invoke<{ version: string; platform: string; userData: string; displays: number }>(Invoke.appInfo),
   characterInfo: () => mc().invoke<CharacterInfo | null>(Invoke.characterInfo),
   reloadCharacter: () => mc().invoke<void>(Invoke.reloadCharacter),
+
+  videoProviders: () => mc().invoke<VideoProviderInfo[]>(Invoke.videoProviders),
+  videoStatus: () => mc().invoke<VideoStatus>(Invoke.videoStatus),
+  videoConnect: () => mc().invoke<void>(Invoke.videoConnect),
+  videoDisconnect: () => mc().invoke<void>(Invoke.videoDisconnect),
+  videoRenderIdle: () => mc().invoke<ClipSource | null>(Invoke.videoRenderIdle),
+  videoClearCache: () => mc().invoke<number>(Invoke.videoClearCache),
+  videoPreloadCue: (sheetId: string, cueId: string) => mc().invoke<boolean>(Invoke.videoPreloadCue, sheetId, cueId),
 };
 
 export const events = {
@@ -68,6 +79,7 @@ export const events = {
   onTTSStatus: (fn: (s: TTSStatus) => void) => mc().on(ToControl.ttsStatus, fn),
   onSettings: (fn: (s: Settings) => void) => mc().on(ToControl.settings, fn),
   onCharacterInfo: (fn: (i: CharacterInfo) => void) => mc().on(ToControl.characterInfo, fn),
+  onVideoStatus: (fn: (s: VideoStatus) => void) => mc().on(ToControl.videoStatus, fn),
 };
 
 /** 입력란에 포커스가 있는지 (단축키 충돌 방지) */

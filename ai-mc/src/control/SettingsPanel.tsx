@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
+  AVATAR_BACKEND_LABELS,
+  VIDEO_PROVIDER_LABELS,
   SECRET_LABELS,
   TTS_PROVIDER_LABELS,
   type BadgeAdjust,
@@ -10,17 +12,21 @@ import {
   type Settings,
   type TTSProviderId,
   type VoiceOption,
+  type AvatarBackendId,
+  type VideoProviderId,
+  type VideoProviderInfo,
+  type VideoStatus,
 } from '@shared/types';
 import { DEFAULT_CONFIG, loadCharacterConfig } from '../stage/config';
 import { api, events } from './api';
 
 type Patch = (p: Partial<Settings>) => void;
 
-const TABS = ['화면', '캐릭터·배지', '음성', 'AI 제스처', 'API 키', '정보'] as const;
+const TABS = ['아바타', '화면', '3D 캐릭터·배지', '음성', 'AI 제스처', 'API 키', '정보'] as const;
 type Tab = (typeof TABS)[number];
 
 export function SettingsPanel({ settings, onSettings }: { settings: Settings; onSettings: Patch }) {
-  const [tab, setTab] = useState<Tab>('화면');
+  const [tab, setTab] = useState<Tab>('아바타');
   return (
     <section className="panel settings-panel">
       <div className="tabs">
@@ -31,8 +37,9 @@ export function SettingsPanel({ settings, onSettings }: { settings: Settings; on
         ))}
       </div>
       <div className="settings-body">
+        {tab === '아바타' && <AvatarTab s={settings} set={onSettings} />}
         {tab === '화면' && <DisplayTab s={settings} set={onSettings} />}
-        {tab === '캐릭터·배지' && <CharacterTab s={settings} set={onSettings} />}
+        {tab === '3D 캐릭터·배지' && <CharacterTab s={settings} set={onSettings} />}
         {tab === '음성' && <VoiceTab s={settings} set={onSettings} />}
         {tab === 'AI 제스처' && <NlpTab s={settings} set={onSettings} />}
         {tab === 'API 키' && <SecretsTab />}
@@ -68,6 +75,230 @@ function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: 
     <label className="check">
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /> {label}
     </label>
+  );
+}
+
+/** 입력이 끝났을 때(포커스 해제/Enter)만 저장 — 세션 재연결이 글자마다 일어나지 않도록 */
+function CommitInput({ value, onCommit, placeholder, mono }: { value: string; onCommit: (v: string) => void; placeholder?: string; mono?: boolean }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  const commit = () => v.trim() !== value && onCommit(v.trim());
+  return (
+    <input
+      type="text"
+      className={mono ? 'mono' : ''}
+      value={v}
+      placeholder={placeholder}
+      spellCheck={false}
+      onChange={(e) => setV(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === 'Enter' && commit()}
+    />
+  );
+}
+
+// ------------------------------------------------------------ 아바타 (AI 휴먼 영상 / 3D)
+
+const VIDEO_PROVIDERS = Object.keys(VIDEO_PROVIDER_LABELS) as VideoProviderId[];
+
+function AvatarTab({ s, set }: { s: Settings; set: Patch }) {
+  const v = s.video;
+  const setV = (p: Partial<Settings['video']>) => set({ video: { ...v, ...p } });
+  const setChroma = (p: Partial<Settings['video']['chroma']>) => setV({ chroma: { ...v.chroma, ...p } });
+  const setFit = (p: Partial<Settings['video']['fit']>) => setV({ fit: { ...v.fit, ...p } });
+  const bo = s.badgeOverlay;
+  const setBo = (p: Partial<Settings['badgeOverlay']>) => set({ badgeOverlay: { ...bo, ...p } });
+  const [infos, setInfos] = useState<VideoProviderInfo[]>([]);
+  const [status, setStatus] = useState<VideoStatus | null>(null);
+  const [msg, setMsg] = useState('');
+  useEffect(() => {
+    void api.videoProviders().then(setInfos);
+    void api.videoStatus().then(setStatus);
+    return events.onVideoStatus((st) => {
+      setStatus(st);
+      void api.videoProviders().then(setInfos);
+    });
+  }, [s.video.provider, s.video.liveAvatarId, s.video.renderAvatarId, s.video.renderEngine]);
+  const info = infos.find((i) => i.id === v.provider);
+  const video = s.avatarBackend === 'video';
+
+  return (
+    <div className="form">
+      <h3>아바타 방식</h3>
+      <div className="row gap wrap">
+        {(Object.keys(AVATAR_BACKEND_LABELS) as AvatarBackendId[]).map((b) => (
+          <label key={b} className="check">
+            <input
+              type="radio"
+              name="avatar-backend"
+              checked={s.avatarBackend === b}
+              onChange={() => {
+                if (b !== s.avatarBackend && window.confirm(`아바타를 "${AVATAR_BACKEND_LABELS[b]}"(으)로 바꿀까요? 읽는 중인 대사는 멈추고 사회자 화면을 다시 띄웁니다.`)) set({ avatarBackend: b });
+              }}
+            />{' '}
+            {AVATAR_BACKEND_LABELS[b]}
+          </label>
+        ))}
+      </div>
+      <p className="hint">컨트롤 패널·큐시트·단축키는 두 방식이 똑같이 동작합니다. 3D 캐릭터 설정은 "3D 캐릭터·배지" 탭에 있습니다.</p>
+
+      {video && (
+        <>
+          <h3>AI 휴먼 서비스</h3>
+          <Field label="공급자">
+            <select value={v.provider} onChange={(e) => setV({ provider: e.target.value as VideoProviderId })}>
+              {VIDEO_PROVIDERS.map((p) => (
+                <option key={p} value={p}>
+                  {VIDEO_PROVIDER_LABELS[p]}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {info && (
+            <div className="diag">
+              <div>
+                실시간 세션: <b>{info.streaming ? '사용 가능' : '불가'}</b> · 사전 렌더링: <b>{info.render ? '사용 가능' : '불가'}</b> · 제스처/감정 전달:{' '}
+                <b>{info.gestures ? '사전 렌더링에서 지원' : '무시됨'}</b>
+              </div>
+              {info.reason && <div className="warn-text">⚠ {info.reason}</div>}
+              {info.notes.map((n, i) => (
+                <div key={i}>· {n}</div>
+              ))}
+            </div>
+          )}
+          {v.provider === 'mock' && (
+            <Toggle checked={v.mockOffline} onChange={(mockOffline) => setV({ mockOffline })} label="(테스트) 네트워크 장애 흉내 — 캐시된 큐 영상은 재생되고 실시간 입력은 오류가 나는지 확인" />
+          )}
+
+          {v.provider === 'heygen' && (
+            <>
+              <h3>실시간 입력 (HeyGen LiveAvatar, LITE 모드)</h3>
+              <Field label="LiveAvatar 아바타 ID" hint="LiveAvatar 대시보드의 아바타 UUID (HeyGen 영상 API 의 아바타 ID 와 다름)">
+                <CommitInput value={v.liveAvatarId} onCommit={(liveAvatarId) => setV({ liveAvatarId })} placeholder="예: 9c59a215-4c9f-..." mono />
+              </Field>
+              <Field label="화질">
+                <select value={v.liveQuality} onChange={(e) => setV({ liveQuality: e.target.value as Settings['video']['liveQuality'] })}>
+                  <option value="very_high">매우 높음</option>
+                  <option value="high">높음</option>
+                  <option value="medium">보통</option>
+                  <option value="low">낮음</option>
+                </select>
+              </Field>
+              <Toggle checked={v.liveSandbox} onChange={(liveSandbox) => setV({ liveSandbox })} label="샌드박스 세션 (무료, 짧은 시간 제한 — 리허설용)" />
+              <Toggle checked={v.autoConnect} onChange={(autoConnect) => setV({ autoConnect })} label="프로그램 시작 시 자동 연결 (연결된 동안 크레딧 차감)" />
+
+              <h3>큐시트 사전 렌더링 (HeyGen 영상 API)</h3>
+              <Field label="HeyGen 아바타 ID" hint="맞춤 아바타(디지털 트윈)의 avatar_id">
+                <CommitInput value={v.renderAvatarId} onCommit={(renderAvatarId) => setV({ renderAvatarId })} placeholder="avatar_id" mono />
+              </Field>
+              <Field label="엔진" hint="Avatar 6 / Avatar V 에서만 제스처·감정(motion_prompt)이 전달됩니다">
+                <select value={v.renderEngine} onChange={(e) => setV({ renderEngine: e.target.value as Settings['video']['renderEngine'] })}>
+                  <option value="avatar_iv">Avatar IV (기본)</option>
+                  <option value="avatar_6">Avatar 6</option>
+                  <option value="avatar_v">Avatar V</option>
+                </select>
+              </Field>
+              <Field label="출력 형식">
+                <select value={v.renderFormat} onChange={(e) => setV({ renderFormat: e.target.value as Settings['video']['renderFormat'] })}>
+                  <option value="webm">투명 배경 WebM (매팅 학습된 아바타만)</option>
+                  <option value="mp4">그린스크린 MP4 (크로마키로 누끼)</option>
+                </select>
+              </Field>
+              {v.renderFormat === 'mp4' && (
+                <Field label="MP4 배경색">
+                  <input type="color" value={v.renderBackground} onChange={(e) => setV({ renderBackground: e.target.value })} />
+                </Field>
+              )}
+              <Field label="화면 비율">
+                <select value={v.aspect} onChange={(e) => setV({ aspect: e.target.value as Settings['video']['aspect'] })}>
+                  <option value="9:16">9:16 세로 (전신 권장)</option>
+                  <option value="16:9">16:9 가로</option>
+                </select>
+              </Field>
+            </>
+          )}
+          {v.provider === 'mock' && (
+            <Field label="샘플 형식" hint="목업에서 투명 WebM / 그린스크린 MP4 처리를 각각 확인할 수 있습니다">
+              <select value={v.renderFormat} onChange={(e) => setV({ renderFormat: e.target.value as Settings['video']['renderFormat'] })}>
+                <option value="webm">투명 배경 WebM</option>
+                <option value="mp4">그린스크린 MP4</option>
+              </select>
+            </Field>
+          )}
+
+          <h3>대기 화면</h3>
+          <Field label="대기 영상">
+            <select value={v.idleSource} onChange={(e) => setV({ idleSource: e.target.value as Settings['video']['idleSource'] })}>
+              <option value="loop">미리 받은 대기 루프 영상 (권장, 세션 없이도 표시)</option>
+              <option value="stream">실시간 세션의 대기 동작 (연결돼 있을 때)</option>
+            </select>
+          </Field>
+          <div className="row gap wrap">
+            <button
+              disabled={!info?.render}
+              onClick={() => {
+                setMsg('대기 루프 영상 생성 중… (서비스에 따라 수 분)');
+                void api.videoRenderIdle().then((c) => setMsg(c ? '대기 루프 영상이 준비되었습니다.' : '대기 영상을 만들지 못했습니다.'));
+              }}
+            >
+              대기 루프 영상 생성
+            </button>
+            <span className="hint">{status?.idleReady ? '대기 영상 준비됨' : '대기 영상 없음'}{msg ? ` · ${msg}` : ''}</span>
+          </div>
+          <Field label="발화 ↔ 대기 전환"><Slider value={v.crossfadeMs} min={0} max={600} step={10} onChange={(crossfadeMs) => setV({ crossfadeMs })} fmt={(x) => `${(x / 1000).toFixed(2)}초`} /></Field>
+
+          <h3>화면 배치</h3>
+          <Field label="가로 위치"><Slider value={v.fit.x} min={-1} max={1} step={0.01} onChange={(x) => setFit({ x })} fmt={(x) => x.toFixed(2)} /></Field>
+          <Field label="세로 위치"><Slider value={v.fit.y} min={-1} max={1} step={0.01} onChange={(y) => setFit({ y })} fmt={(x) => x.toFixed(2)} /></Field>
+          <Field label="크기"><Slider value={v.fit.scale} min={0.2} max={2} step={0.01} onChange={(scale) => setFit({ scale })} fmt={(x) => `${Math.round(x * 100)}%`} /></Field>
+          <button onClick={() => setFit({ x: 0, y: 0, scale: 1 })}>배치 초기화</button>
+
+          <h3>크로마키 (그린스크린 누끼)</h3>
+          <Field label="적용">
+            <select value={v.chroma.mode} onChange={(e) => setChroma({ mode: e.target.value as Settings['video']['chroma']['mode'] })}>
+              <option value="auto">자동 (투명 WebM 이면 끔, 그 외 켬)</option>
+              <option value="on">항상 켬</option>
+              <option value="off">끔</option>
+            </select>
+          </Field>
+          <Field label="키 색상"><input type="color" value={v.chroma.color} onChange={(e) => setChroma({ color: e.target.value })} /></Field>
+          <Field label="허용 범위" hint="키 색과 얼마나 비슷한 색까지 지울지. 배경이 남으면 올리고, 옷·머리가 비치면 내리세요">
+            <Slider value={v.chroma.similarity} min={0.01} max={0.5} step={0.005} onChange={(similarity) => setChroma({ similarity })} fmt={(x) => x.toFixed(3)} />
+          </Field>
+          <Field label="가장자리 부드러움"><Slider value={v.chroma.smoothness} min={0.005} max={0.3} step={0.005} onChange={(smoothness) => setChroma({ smoothness })} fmt={(x) => x.toFixed(3)} /></Field>
+          <Field label="색 번짐 제거" hint="머리카락·어깨 테두리의 녹색 번짐(despill)"><Slider value={v.chroma.spill} min={0.005} max={0.5} step={0.005} onChange={(spill) => setChroma({ spill })} fmt={(x) => x.toFixed(3)} /></Field>
+          <button onClick={() => setChroma({ color: '#00b140', similarity: 0.18, smoothness: 0.08, spill: 0.12 })}>크로마키 기본값</button>
+          <p className="hint">조정 결과는 A 모니터에 바로 반영됩니다. 확인할 때는 "화면" 탭에서 배경을 단색(사용자 색)으로 바꾸면 테두리가 잘 보입니다.</p>
+
+          <h3>2D CI 배지 오버레이 (선택)</h3>
+          <Toggle checked={bo.enabled} onChange={(enabled) => setBo({ enabled })} label="영상 위에 CI 배지 이미지 얹기" />
+          <p className="warn-text small">
+            ⚠ 이 배지는 화면에 고정된 2D 이미지라 사람이 몸을 돌리거나 움직이면 가슴 위치를 완벽히 따라가지 못합니다. 실제 CI 배지를 단 모습으로 맞춤 아바타를 만드는 것을
+            권장하며, 이 기능은 기본으로 꺼 둡니다.
+          </p>
+          {bo.enabled && (
+            <>
+              <Field label="가로 위치"><Slider value={bo.x} min={0} max={1} step={0.002} onChange={(x) => setBo({ x })} fmt={(x) => `${(x * 100).toFixed(1)}%`} /></Field>
+              <Field label="세로 위치"><Slider value={bo.y} min={0} max={1} step={0.002} onChange={(y) => setBo({ y })} fmt={(x) => `${(x * 100).toFixed(1)}%`} /></Field>
+              <Field label="크기"><Slider value={bo.size} min={0.01} max={0.2} step={0.001} onChange={(size) => setBo({ size })} fmt={(x) => `${(x * 100).toFixed(1)}%`} /></Field>
+              <Field label="불투명도"><Slider value={bo.opacity} min={0.2} max={1} step={0.01} onChange={(opacity) => setBo({ opacity })} fmt={(x) => `${Math.round(x * 100)}%`} /></Field>
+            </>
+          )}
+
+          <h3>영상 캐시</h3>
+          <div className="row gap wrap">
+            <button
+              onClick={() => {
+                if (window.confirm('미리 렌더링한 큐 영상과 대기 영상을 모두 지울까요? 다시 만들려면 크레딧이 듭니다.'))
+                  void api.videoClearCache().then((n) => setMsg(`영상 캐시 ${n}개를 지웠습니다.`));
+              }}
+            >
+              영상 캐시 비우기
+            </button>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 

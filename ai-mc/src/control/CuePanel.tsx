@@ -9,6 +9,13 @@ const CACHE_BADGE: Record<string, { label: string; cls: string; title: string }>
   none: { label: '미합성', cls: 'muted', title: '아직 미리 합성되지 않았습니다. 재생은 되지만 시작이 조금 늦을 수 있습니다.' },
 };
 
+const VIDEO_BADGE: Record<string, { label: string; cls: string; title: string }> = {
+  ready: { label: '영상 준비됨', cls: 'ok', title: 'AI 휴먼 영상이 미리 렌더링되어 로컬에 저장돼 있습니다. 네트워크 없이 즉시 재생됩니다.' },
+  pending: { label: '영상 렌더링 중', cls: 'busy', title: 'AI 휴먼 영상을 만드는 중입니다 (서비스에 따라 수 분 걸릴 수 있음).' },
+  error: { label: '영상 오류', cls: 'err', title: '' },
+  none: { label: '영상 없음', cls: 'muted', title: '영상이 아직 없습니다. 재생하면 실시간 세션으로 읽습니다(연결돼 있을 때).' },
+};
+
 export function CuePanel({ cues, speech }: { cues: CueController; speech: SpeechState }) {
   const { sheet } = cues;
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -77,7 +84,9 @@ export function CuePanel({ cues, speech }: { cues: CueController; speech: Speech
             >
               + 대사 추가
             </button>
-            <button onClick={() => void cues.precacheAll()} title="모든 항목의 음성을 미리 합성합니다">전체 미리 합성</button>
+            <button onClick={() => void cues.precacheAll()} title={cues.videoMode ? '모든 항목의 음성 합성과 AI 휴먼 영상 렌더링을 미리 합니다' : '모든 항목의 음성을 미리 합성합니다'}>
+              {cues.videoMode ? '전체 미리 준비' : '전체 미리 합성'}
+            </button>
             <span className="hint">클릭: 즉시 재생 · Space/PageDown: 다음 큐 · 끌어서 순서 변경</span>
           </div>
           <ol className="cue-list" onDragLeave={() => setDropAt(null)}>
@@ -130,8 +139,19 @@ export function CuePanel({ cues, speech }: { cues: CueController; speech: Speech
                         {it.gesture && <span className="tag">{GESTURE_LABELS[it.gesture]}</span>}
                         {it.rate !== null && <span className="tag">속도 {it.rate > 0 ? '+' : ''}{it.rate}%</span>}
                         <span className={`tag cache ${badge.cls}`} title={it.cacheStatus === 'error' ? it.cacheError : badge.title}>
+                          {cues.videoMode ? '음성 ' : ''}
                           {badge.label}
                         </span>
+                        {cues.videoMode && (() => {
+                          const vb = VIDEO_BADGE[it.videoStatus ?? 'none'];
+                          const detail = cues.videoDetail[it.id];
+                          return (
+                            <span className={`tag cache video ${vb.cls}`} title={it.videoStatus === 'error' ? it.videoError : detail || vb.title}>
+                              {vb.label}
+                              {it.videoStatus === 'pending' && detail ? ` · ${detail}` : ''}
+                            </span>
+                          );
+                        })()}
                       </span>
                     </span>
                   </button>
@@ -158,7 +178,7 @@ export function CuePanel({ cues, speech }: { cues: CueController; speech: Speech
             {dragFrom !== null && <li className={`cue-drop-end ${dropAt === sheet.items.length ? 'drop-before' : ''}`} onDragOver={(e) => { e.preventDefault(); setDropAt(sheet.items.length); }} onDrop={(e) => { e.preventDefault(); void cues.moveItem(dragFrom, sheet.items.length); setDragFrom(null); setDropAt(null); }} />}
             {sheet.items.length === 0 && <li className="empty">대사가 없습니다. "+ 대사 추가"를 눌러 시작하세요.</li>}
           </ol>
-          {editing && <CueEditor key={editing.id} item={editing} onSave={(it) => void cues.updateItem(it)} onClose={() => setEditingId(null)} onPreview={(it) => void cues.playItem(sheet.items.findIndex((x) => x.id === it.id))} />}
+          {editing && <CueEditor key={editing.id} item={editing} videoMode={cues.videoMode} onSave={(it) => void cues.updateItem(it)} onClose={() => setEditingId(null)} onPreview={(it) => void cues.playItem(sheet.items.findIndex((x) => x.id === it.id))} />}
         </>
       )}
       {!sheet && <p className="empty">큐시트를 만들거나 가져오세요.</p>}
@@ -166,10 +186,14 @@ export function CuePanel({ cues, speech }: { cues: CueController; speech: Speech
   );
 }
 
-function CueEditor({ item, onSave, onClose, onPreview }: { item: CueItem; onSave: (it: CueItem) => void; onClose: () => void; onPreview: (it: CueItem) => void }) {
+function CueEditor({ item, videoMode, onSave, onClose, onPreview }: { item: CueItem; videoMode: boolean; onSave: (it: CueItem) => void; onClose: () => void; onPreview: (it: CueItem) => void }) {
+  const cuesVideoHint = videoMode ? '하고 AI 휴먼 영상을 미리 렌더링' : '';
   const [draft, setDraft] = useState<CueItem>(item);
   const dirty = JSON.stringify(draft) !== JSON.stringify(item);
-  useEffect(() => setDraft((d) => ({ ...d, cacheStatus: item.cacheStatus, cacheError: item.cacheError })), [item.cacheStatus, item.cacheError]);
+  useEffect(
+    () => setDraft((d) => ({ ...d, cacheStatus: item.cacheStatus, cacheError: item.cacheError, videoStatus: item.videoStatus, videoError: item.videoError })),
+    [item.cacheStatus, item.cacheError, item.videoStatus, item.videoError],
+  );
   const save = () => onSave(draft);
 
   return (
@@ -228,11 +252,12 @@ function CueEditor({ item, onSave, onClose, onPreview }: { item: CueItem; onSave
         />
       </label>
       {item.cacheStatus === 'error' && <p className="error-text">합성 오류: {item.cacheError}</p>}
+      {item.videoStatus === 'error' && <p className="error-text">영상 렌더링 오류: {item.videoError}</p>}
       <div className="row gap">
         <button className="primary" onClick={save} disabled={!dirty}>저장 (Ctrl+S)</button>
         <button onClick={() => onPreview(item)} disabled={dirty || !item.text.trim()}>들어보기</button>
         <button onClick={onClose}>닫기</button>
-        {dirty && <span className="hint">저장하면 음성을 미리 합성합니다.</span>}
+        {dirty && <span className="hint">저장하면 음성을 미리 합성합니다{cuesVideoHint}.</span>}
       </div>
     </div>
   );

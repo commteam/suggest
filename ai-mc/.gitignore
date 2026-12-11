@@ -3,3 +3,7 @@ out
 dist
 *.log
 .DS_Store
+# API 키·사용자 데이터는 저장소에 넣지 않는다
+secrets.json
+settings.json
+*.key

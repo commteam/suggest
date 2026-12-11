@@ -79,7 +79,17 @@ export async function listAssets(sub: string): Promise<string[]> {
   return [...names].sort();
 }
 
+let videoCacheDir: string | null = null;
+/** mcasset://videocache/<파일> 로 제공할 영상 캐시 폴더 */
+export function setVideoCacheDir(dir: string): void {
+  videoCacheDir = dir;
+}
+
 const MIME: Record<string, string> = {
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
   '.glb': 'model/gltf-binary',
   '.gltf': 'model/gltf+json',
   '.json': 'application/json',
@@ -104,11 +114,30 @@ export function handleAssetProtocol(): void {
       const list = await listAssets(rel.replace(/^\/+/, ''));
       return new Response(JSON.stringify(list), { headers: { ...headers, 'Content-Type': 'application/json' } });
     }
-    const file = await resolveAsset(rel);
+    let file: string | null = null;
+    if (url.hostname === 'videocache') {
+      if (videoCacheDir) {
+        const p = path.join(videoCacheDir, path.basename(rel));
+        file = await fs.stat(p).then((st) => (st.isFile() ? p : null), () => null);
+      }
+    } else file = await resolveAsset(rel);
     if (!file) return new Response('not found', { status: 404, headers });
+    const type = MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
     const data = await fs.readFile(file);
-    return new Response(data, {
-      headers: { ...headers, 'Content-Type': MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream' },
-    });
+    // 영상 반복 재생·탐색을 위해 Range 요청 지원
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') ?? '');
+    if (range && (range[1] || range[2])) {
+      const size = data.length;
+      let start = range[1] ? Number(range[1]) : size - Number(range[2]);
+      let end = range[1] && range[2] ? Number(range[2]) : size - 1;
+      start = Math.max(0, start);
+      end = Math.min(size - 1, end);
+      if (start > end) return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } });
+      return new Response(data.subarray(start, end + 1), {
+        status: 206,
+        headers: { ...headers, 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': String(end - start + 1) },
+      });
+    }
+    return new Response(data, { headers: { ...headers, 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Length': String(data.length) } });
   });
 }
