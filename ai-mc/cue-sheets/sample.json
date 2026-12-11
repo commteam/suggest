@@ -1,0 +1,62 @@
+{
+  "id": "sample_ceremony",
+  "name": "예제 - 기념식 진행",
+  "items": [
+    {
+      "title": "오프닝 인사",
+      "text": "[gesture:정중한인사] 안녕하십니까. 오늘 사회를 맡은 AI 아나운서입니다.",
+      "emotion": "bright",
+      "gesture": "",
+      "rate": null
+    },
+    {
+      "title": "환영 인사",
+      "text": "바쁘신 가운데 귀한 걸음 해 주신 내빈 여러분, 그리고 임직원 여러분을 진심으로 환영합니다.",
+      "emotion": "bright",
+      "gesture": "welcome",
+      "rate": null
+    },
+    {
+      "title": "순서 안내",
+      "text": "오늘 행사는 첫째, 개회사. 둘째, 기념 영상 상영. 셋째, 시상식 순서로 진행됩니다.",
+      "emotion": "neutral",
+      "gesture": "enumerate",
+      "rate": null
+    },
+    {
+      "title": "개회사 소개",
+      "text": "먼저 개회사가 있겠습니다. [pause:300] 대표이사님을 소개합니다.",
+      "emotion": "",
+      "gesture": "introduce",
+      "rate": null
+    },
+    {
+      "title": "박수 유도",
+      "text": "큰 박수로 맞이해 주시기 바랍니다!",
+      "emotion": "bright",
+      "gesture": "applause",
+      "rate": null
+    },
+    {
+      "title": "묵념 안내",
+      "text": "[emotion:진지] 잠시 묵념의 시간을 갖겠습니다. 모두 자리에서 일어나 주시기 바랍니다.",
+      "emotion": "serious",
+      "gesture": "bow_light",
+      "rate": -10
+    },
+    {
+      "title": "감사 인사",
+      "text": "끝까지 함께해 주신 모든 분들께 깊이 감사드립니다.",
+      "emotion": "grateful",
+      "gesture": "thanks",
+      "rate": null
+    },
+    {
+      "title": "폐회",
+      "text": "이상으로 오늘 행사를 모두 마치겠습니다. 감사합니다. [gesture:정중한인사]",
+      "emotion": "grateful",
+      "gesture": "closing",
+      "rate": null
+    }
+  ]
+}
