@@ -1,0 +1,93 @@
+{
+  "name": "ai-mc",
+  "productName": "AI MC",
+  "version": "0.1.0",
+  "description": "AI 여성 사회자 - 행사 진행용 3D 사회자 데스크톱 프로그램",
+  "main": "out/main/index.js",
+  "author": "Ajou Group Communication Team",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "dist:win": "electron-vite build && electron-builder --win nsis --x64",
+    "dist:dir": "electron-vite build && electron-builder --dir",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "^18.3.32",
+    "@types/react-dom": "^18.3.7",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8",
+    "electron-vite": "^2.3.0",
+    "livekit-client": "^2.26.3",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "three": "^0.187.0",
+    "typescript": "^5.9.3",
+    "vite": "^5.4.21",
+    "vitest": "^2.1.9"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "microsoft-cognitiveservices-speech-sdk": "^1.53.0",
+    "zod": "^4.6.7"
+  },
+  "build": {
+    "appId": "com.ajou.aimc",
+    "productName": "AI MC",
+    "copyright": "Ajou Group",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "assets",
+        "to": "assets",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "cue-sheets",
+        "to": "cue-sheets",
+        "filter": [
+          "**/*.json"
+        ]
+      }
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "AI-MC-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "AI 사회자",
+      "uninstallDisplayName": "AI 사회자 (AI MC)",
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

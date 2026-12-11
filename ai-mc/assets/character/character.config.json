@@ -1,0 +1,39 @@
+{
+  "_comment": "캐릭터 설정. model 파일이 없으면 임시 휴머노이드 모델을 씁니다. bones/morphs 는 자동 인식이 안 되는 이름만 적으면 됩니다. 자세한 설명은 README 참고.",
+  "model": "model.glb",
+  "transform": {
+    "autoHeight": 1.65,
+    "scale": 1,
+    "rotationY": 0,
+    "offset": [0, 0, 0]
+  },
+  "bones": {},
+  "morphs": {},
+  "visemeTarget": "auto",
+  "eyes": {
+    "useBones": true,
+    "useMorphs": true,
+    "maxYaw": 16,
+    "maxPitch": 10
+  },
+  "badge": {
+    "image": "ci/ajou_ci.png",
+    "bone": "upperChest",
+    "offset": [0.085, 0.075, 0.105],
+    "rotation": [-12, 6, 0],
+    "size": 0.034,
+    "metalness": 0.45,
+    "roughness": 0.28,
+    "rimColor": "#d4d7dd"
+  },
+  "pose": {
+    "armsOut": 0,
+    "handHeight": 0,
+    "fingerCurl": 0.28
+  },
+  "clips": {
+    "_comment": "Mixamo 등에서 받은 애니메이션 파일(assets/animations/)을 제스처에 연결합니다. 예: \"welcome\": \"animations/welcome.glb\". 비워 두면 내장 절차적 제스처를 씁니다.",
+    "gestures": {},
+    "idle": []
+  }
+}
